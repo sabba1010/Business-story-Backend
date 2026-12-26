@@ -21,6 +21,7 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+let initializationPromise;
 
 app.use(
   cors({
@@ -30,6 +31,56 @@ app.use(
 );
 app.use(express.json({ limit: '8mb' }));
 app.use(morgan('dev'));
+
+async function initialize() {
+  if (!initializationPromise) {
+    initializationPromise = initializeStore();
+  }
+
+  try {
+    await initializationPromise;
+  } catch (err) {
+    initializationPromise = undefined;
+    throw err;
+  }
+}
+
+async function initializeStore() {
+  await connectDB();
+
+  const [adminExists, couponCount, branchCount] = await Promise.all([
+    User.findOne({ email: 'admin@businessstorybd.com' }).select('_id'),
+    Coupon.countDocuments(),
+    Branch.countDocuments(),
+  ]);
+
+  if (!adminExists) {
+    console.log('ℹ️  Ensuring default Business Story BD Admin account exists...');
+    await User.create({
+      name: 'Business Story BD Admin',
+      email: 'admin@businessstorybd.com',
+      phone: '01700-000001',
+      password: 'admin123',
+      role: 'admin',
+      address: 'Multiplan Center, Elephant Road',
+      city: 'Dhaka',
+    });
+  }
+
+  if (couponCount === 0 && branchCount === 0) {
+    console.log('ℹ️  Initializing default coupons & store branches...');
+    await seedStoreMeta();
+  }
+}
+
+app.use(async (req, res, next) => {
+  try {
+    await initialize();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 app.get('/', (req, res) => {
   res.json({
@@ -79,31 +130,7 @@ app.use((err, req, res, _next) => {
 
 async function start() {
   try {
-    await connectDB();
-
-    const [adminExists, couponCount, branchCount] = await Promise.all([
-      User.findOne({ email: 'admin@businessstorybd.com' }).select('_id'),
-      Coupon.countDocuments(),
-      Branch.countDocuments(),
-    ]);
-
-    if (!adminExists) {
-      console.log('ℹ️  Ensuring default Business Story BD Admin account exists...');
-      await User.create({
-        name: 'Business Story BD Admin',
-        email: 'admin@businessstorybd.com',
-        phone: '01700-000001',
-        password: 'admin123',
-        role: 'admin',
-        address: 'Multiplan Center, Elephant Road',
-        city: 'Dhaka',
-      });
-    }
-
-    if (couponCount === 0 && branchCount === 0) {
-      console.log('ℹ️  Initializing default coupons & store branches...');
-      await seedStoreMeta();
-    }
+    await initialize();
 
     const server = app.listen(PORT, () => {
       console.log(`🚀 Business Story BD Backend running on http://localhost:${PORT} (SEO Domain: ${process.env.SITE_URL || 'https://businessstorybd.com'})`);
@@ -125,4 +152,9 @@ async function start() {
   }
 }
 
-start();
+export { app };
+export default app;
+
+if (!process.env.VERCEL) {
+  start();
+}

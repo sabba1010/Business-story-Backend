@@ -10,8 +10,12 @@ const __dirname = path.dirname(__filename);
 let memoryServer = null;
 
 export async function connectDB() {
+  if (process.env.VERCEL && !process.env.MONGO_URI) {
+    throw new Error('MONGO_URI must be configured in Vercel project environment variables.');
+  }
+
   const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/techpulse_bd';
-  const allowEmbedded = process.env.AUTO_EMBEDDED_MONGO !== 'false';
+  const allowEmbedded = !process.env.VERCEL && process.env.AUTO_EMBEDDED_MONGO !== 'false';
 
   const isAtlas = mongoUri.startsWith('mongodb+srv://') || mongoUri.includes('.mongodb.net');
 
