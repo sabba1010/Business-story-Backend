@@ -4,6 +4,8 @@ import { CATEGORY_TREE } from './storeRoutes.js';
 
 const router = express.Router();
 
+const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const escapeXml = (str = '') =>
   String(str)
     .replace(/&/g, '&amp;')
@@ -283,6 +285,171 @@ router.get('/api/seo/share/:slug', async (req, res) => {
   <meta property="og:image" content="${image}" />
   <meta property="product:price:amount" content="${Number(product.price) || 0}" />
   <meta property="product:price:currency" content="BDT" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${title}" />
+  <meta name="twitter:description" content="${desc}" />
+  <meta name="twitter:image" content="${image}" />
+  <script type="application/ld+json">${jsonLd}</script>
+  <meta http-equiv="refresh" content="0;url=${canonical}" />
+</head>
+<body>
+  <p>Redirecting to <a href="${canonical}">${title}</a>...</p>
+</body>
+</html>`);
+  } catch {
+    res.status(500).send('Internal server error');
+  }
+});
+
+// Helper: build SEO metadata + JSON-LD for a category or sub-category page
+async function buildCategorySeoPayload(categoryName, subCategoryName, siteUrl) {
+  const catObj = CATEGORY_TREE.find(
+    (c) => c.name.toLowerCase() === String(categoryName || '').toLowerCase()
+  );
+  const resolvedCat = catObj?.name || categoryName || '';
+  const resolvedSub = subCategoryName || '';
+
+  const filter = {};
+  if (resolvedCat) filter.category = new RegExp(`^${escapeRegex(resolvedCat)}$`, 'i');
+  if (resolvedSub) filter.subCategory = new RegExp(`^${escapeRegex(resolvedSub)}$`, 'i');
+
+  const [products, total] = await Promise.all([
+    Product.find(filter).select('name slug price images').sort({ featured: -1, createdAt: -1 }).limit(12).lean(),
+    Product.countDocuments(filter),
+  ]);
+
+  const label = resolvedSub ? `${resolvedSub}` : resolvedCat || 'Tech Products';
+  const title = `${label} Price in Bangladesh | Business Story BD`.slice(0, 70);
+  const subListText = catObj?.subCategories?.slice(0, 5).join(', ');
+  const description = resolvedSub
+    ? `Buy authentic ${resolvedSub} in Bangladesh at the best cash discount prices from Business Story BD (businessstorybd.com). Official warranty & express delivery.`
+    : `Explore ${total} official ${label} products in Bangladesh${subListText ? ` including ${subListText}` : ''}. Best prices, 0% EMI & nationwide delivery at Business Story BD.`;
+
+  const params = new URLSearchParams();
+  if (resolvedCat) params.set('category', resolvedCat);
+  if (resolvedSub) params.set('subCategory', resolvedSub);
+  const qs = params.toString();
+  const canonical = `${siteUrl}/products${qs ? `?${qs}` : ''}`;
+
+  const keywords = [
+    `${label} price in bd`,
+    `${label} price in bangladesh`,
+    resolvedCat,
+    resolvedSub,
+    'Business Story BD',
+    'businessstorybd.com',
+  ].filter(Boolean);
+
+  const breadcrumbItems = [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+    { '@type': 'ListItem', position: 2, name: 'Products', item: `${siteUrl}/products` },
+  ];
+  if (resolvedCat) {
+    breadcrumbItems.push({
+      '@type': 'ListItem',
+      position: 3,
+      name: resolvedCat,
+      item: `${siteUrl}/products?category=${encodeURIComponent(resolvedCat)}`,
+    });
+  }
+  if (resolvedSub) {
+    breadcrumbItems.push({
+      '@type': 'ListItem',
+      position: breadcrumbItems.length + 1,
+      name: resolvedSub,
+      item: canonical,
+    });
+  }
+
+  const jsonLd = [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: title,
+      description,
+      url: canonical,
+      numberOfItems: total,
+      isPartOf: { '@type': 'WebSite', name: 'Business Story BD', url: siteUrl },
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: breadcrumbItems,
+    },
+    ...(products.length > 0
+      ? [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'ItemList',
+            name: `${label} Price in Bangladesh`,
+            numberOfItems: products.length,
+            itemListElement: products.map((p, idx) => ({
+              '@type': 'ListItem',
+              position: idx + 1,
+              url: `${siteUrl}/product/${p.slug}`,
+              name: p.name,
+            })),
+          },
+        ]
+      : []),
+  ];
+
+  return {
+    title,
+    description,
+    keywords,
+    canonical,
+    image: products[0]?.images?.[0] || `${siteUrl}/og-business-story-bd.png`,
+    total,
+    jsonLd,
+  };
+}
+
+// GET /api/seo/category/:category?subCategory=...
+router.get('/api/seo/category/:category', async (req, res) => {
+  try {
+    const payload = await buildCategorySeoPayload(
+      req.params.category,
+      req.query.subCategory || '',
+      getSiteUrl()
+    );
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to generate category SEO', error: err.message });
+  }
+});
+
+// GET /api/seo/category-share/:category?subCategory=... (Crawler-friendly OG HTML)
+router.get('/api/seo/category-share/:category', async (req, res) => {
+  try {
+    const payload = await buildCategorySeoPayload(
+      req.params.category,
+      req.query.subCategory || '',
+      getSiteUrl()
+    );
+    const title = escapeXml(payload.title);
+    const desc = escapeXml(payload.description);
+    const keywords = escapeXml(payload.keywords.join(', '));
+    const canonical = escapeXml(payload.canonical);
+    const image = escapeXml(payload.image);
+    const jsonLd = JSON.stringify(payload.jsonLd);
+
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${title}</title>
+  <meta name="description" content="${desc}" />
+  <meta name="keywords" content="${keywords}" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="${canonical}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Business Story BD" />
+  <meta property="og:title" content="${title}" />
+  <meta property="og:description" content="${desc}" />
+  <meta property="og:url" content="${canonical}" />
+  <meta property="og:image" content="${image}" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${title}" />
   <meta name="twitter:description" content="${desc}" />
