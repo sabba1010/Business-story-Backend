@@ -1,6 +1,4 @@
 import Product from '../models/Product.js';
-import User from '../models/User.js';
-import Order from '../models/Order.js';
 import Coupon from '../models/Coupon.js';
 import Branch from '../models/Branch.js';
 
@@ -1825,79 +1823,7 @@ export async function seedDatabase() {
     });
   }
 
-  // Seed default Admin and Demo Customer if not present
-  const adminExists = await User.findOne({ email: 'admin@techpulse.com.bd' });
-  if (!adminExists) {
-    await User.create({
-      name: 'TechPulse Admin',
-      email: 'admin@techpulse.com.bd',
-      phone: '01700-000001',
-      password: 'admin123',
-      role: 'admin',
-      address: 'Multiplan Center, Elephant Road',
-      city: 'Dhaka',
-    });
-  }
-
-  const demoUserExists = await User.findOne({ email: 'demo@techpulse.com.bd' });
-  let demoUser = demoUserExists;
-  if (!demoUserExists) {
-    demoUser = await User.create({
-      name: 'Sabbir Hossain',
-      email: 'demo@techpulse.com.bd',
-      phone: '01711-223344',
-      password: 'user123',
-      role: 'customer',
-      address: 'House 14, Road 7, Dhanmondi',
-      city: 'Dhaka',
-    });
-  }
-
-  // Seed 1 sample order so Admin & Order Tracking work right out of the box!
-  const sampleOrderExists = await Order.findOne({ orderNumber: 'TP-2026-10001' });
-  if (!sampleOrderExists) {
-    const sampleProd = await Product.findOne({ slug: 'amd-ryzen-7-7800x3d-am5-processor' });
-    if (sampleProd) {
-      await Order.create({
-        orderNumber: 'TP-2026-10001',
-        user: demoUser._id,
-        customer: {
-          name: demoUser.name,
-          phone: demoUser.phone,
-          email: demoUser.email,
-          address: demoUser.address,
-          city: demoUser.city,
-          deliveryZone: 'inside_dhaka',
-        },
-        items: [
-          {
-            product: sampleProd._id,
-            name: sampleProd.name,
-            slug: sampleProd.slug,
-            image: sampleProd.images[0],
-            price: sampleProd.price,
-            quantity: 1,
-          },
-        ],
-        subtotal: sampleProd.price,
-        discount: 0,
-        deliveryFee: 60,
-        total: sampleProd.price + 60,
-        paymentMethod: 'bKash',
-        paymentStatus: 'Paid',
-        transactionId: 'BKS9823410TP',
-        status: 'Shipped',
-        timeline: [
-          { status: 'Pending', note: 'Order placed online at TechPulse BD', timestamp: new Date(Date.now() - 86400000 * 2) },
-          { status: 'Confirmed', note: 'Payment verified via bKash (TrxID: BKS9823410TP)', timestamp: new Date(Date.now() - 86400000 * 1.8) },
-          { status: 'Processing', note: 'Packed at Multiplan Flagship Warehouse', timestamp: new Date(Date.now() - 86400000) },
-          { status: 'Shipped', note: 'Handed over to TechPulse Express Rider (Dhaka Metro)', timestamp: new Date(Date.now() - 3600000 * 4) },
-        ],
-      });
-    }
-  }
-
-  console.log(`✅ Seeded ${PRODUCTS_SEED.length} products, admin & demo accounts, and sample order TP-2026-10001.`);
+  console.log(`✅ Seeded ${PRODUCTS_SEED.length} catalog products.`);
 
   await seedStoreMeta();
 }

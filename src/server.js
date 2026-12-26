@@ -48,29 +48,43 @@ async function initialize() {
 async function initializeStore() {
   await connectDB();
 
-  const [adminExists, couponCount, branchCount] = await Promise.all([
-    User.findOne({ email: 'admin@businessstorybd.com' }).select('_id'),
+  const [couponCount, branchCount] = await Promise.all([
     Coupon.countDocuments(),
     Branch.countDocuments(),
   ]);
 
-  if (!adminExists) {
-    console.log('ℹ️  Ensuring default Business Story BD Admin account exists...');
-    await User.create({
-      name: 'Business Story BD Admin',
-      email: 'admin@businessstorybd.com',
-      phone: '01700-000001',
-      password: 'admin123',
-      role: 'admin',
-      address: 'Multiplan Center, Elephant Road',
-      city: 'Dhaka',
-    });
-  }
+  await provisionInitialAdmin();
 
   if (couponCount === 0 && branchCount === 0) {
     console.log('ℹ️  Initializing default coupons & store branches...');
     await seedStoreMeta();
   }
+}
+
+async function provisionInitialAdmin() {
+  const name = process.env.INITIAL_ADMIN_NAME?.trim();
+  const email = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.INITIAL_ADMIN_PASSWORD;
+  const configuredValues = [name, email, password].filter(Boolean).length;
+
+  if (configuredValues === 0) return;
+  if (!name || !email || !password) {
+    throw new Error('Set INITIAL_ADMIN_NAME, INITIAL_ADMIN_EMAIL, and INITIAL_ADMIN_PASSWORD together.');
+  }
+  if (password.length < 12) {
+    throw new Error('INITIAL_ADMIN_PASSWORD must be at least 12 characters.');
+  }
+
+  const existingUser = await User.findOne({ email }).select('role');
+  if (existingUser) {
+    if (existingUser.role !== 'admin') {
+      throw new Error('INITIAL_ADMIN_EMAIL belongs to a non-admin user; promote the account manually.');
+    }
+    return;
+  }
+
+  await User.create({ name, email, password, role: 'admin' });
+  console.log(`✅ Initial admin account provisioned for ${email}.`);
 }
 
 app.use(async (req, res, next) => {
