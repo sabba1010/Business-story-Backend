@@ -96,7 +96,7 @@ const productSchema = new mongoose.Schema(
       canonicalUrl: { type: String, default: '', trim: true },
       ogImage: { type: String, default: '', trim: true },
       imageAlt: { type: String, default: '', trim: true },
-      robots: { type: String, default: 'index, follow' },
+      robots: { type: String, default: 'index, follow, max-image-preview:large' },
       gtin: { type: String, default: '', trim: true },
       mpn: { type: String, default: '', trim: true },
     },

@@ -14,6 +14,13 @@ const slugify = (text = '') =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
 
+const truncateAtWord = (text, limit) => {
+  if (text.length <= limit) return text;
+  const prefix = text.slice(0, limit - 3);
+  const lastSpace = prefix.lastIndexOf(' ');
+  return `${(lastSpace > 0 ? prefix.slice(0, lastSpace) : prefix).trimEnd()}...`;
+};
+
 // Build smart default SEO data for https://businessstorybd.com/ when Admin leaves optional SEO fields blank
 const getSiteUrl = () => (process.env.SITE_URL || process.env.CLIENT_URL || 'https://businessstorybd.com').replace(/\/+$/, '');
 
@@ -21,14 +28,35 @@ function buildAutoSeo(body, slug, sku) {
   const incoming = body.seo || {};
   const siteUrl = getSiteUrl();
   const priceLabel = Number(body.price) > 0 ? `৳${Number(body.price).toLocaleString('en-IN')}` : '';
-  const defaultTitle = `${body.name} Price in Bangladesh | Business Story BD`.slice(0, 70);
+  const priceTitleSuffix = ' Price in Bangladesh | Business Story BD';
+  const brandTitleSuffix = ' | Business Story BD';
+  const titleSuffix = body.name.length + priceTitleSuffix.length <= 68 ? priceTitleSuffix : brandTitleSuffix;
+  const maxTitleNameLength = 68 - titleSuffix.length;
+  const titlePrefix = body.name.slice(0, maxTitleNameLength - 3);
+  const titlePrefixEnd = titlePrefix.lastIndexOf(' ');
+  const titleName = body.name.length > maxTitleNameLength
+    ? `${(titlePrefixEnd > 0 ? titlePrefix.slice(0, titlePrefixEnd) : titlePrefix).trimEnd()}...`
+    : body.name;
+  const defaultTitle = `${titleName}${titleSuffix}`;
   const featureSnippet = Array.isArray(body.keyFeatures) && body.keyFeatures.length
     ? body.keyFeatures.slice(0, 2).join('. ')
-    : body.description || '';
-  const defaultDesc = `Buy ${body.name}${priceLabel ? ` at ${priceLabel}` : ''} in Bangladesh. ${featureSnippet} ${body.warranty || 'Official Warranty'} & fast nationwide delivery from Business Story BD.`
+    : '';
+  const specificationSnippet = (body.specifications || [])
+    .flatMap((group) => (group.items || []).map((item) => `${item.label || ''}: ${item.value || ''}`))
+    .filter((item) => !item.startsWith(': ') && !item.endsWith(': '))
+    .slice(0, 2)
+    .join('. ');
+  const categoryLabel = [body.category, body.subCategory].filter(Boolean).join(' / ');
+  const descriptionDetail = featureSnippet || specificationSnippet || String(body.description || '').replace(/<[^>]*>/g, ' ');
+  const fullDescription = `Buy ${body.brand ? `${body.brand} ` : ''}${body.name}${priceLabel ? ` at ${priceLabel}` : ''} (${categoryLabel || 'tech product'}) in Bangladesh. ${descriptionDetail} ${body.warranty || 'Official warranty'} and nationwide delivery from Business Story BD.`
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160);
+    .trim();
+  const defaultDesc = truncateAtWord(fullDescription, 158);
+  const defaultImage = `${siteUrl}/og-business-story-bd.png`;
+  const productImage = (Array.isArray(body.images) ? body.images : []).find(
+    (image) => typeof image === 'string' && /^https?:\/\//i.test(image)
+  );
+  const incomingImage = (incoming.ogImage || '').trim();
 
   const defaultKeywords = [
     body.name,
@@ -49,9 +77,9 @@ function buildAutoSeo(body, slug, sku) {
       ? incoming.metaKeywords.map((k) => String(k).trim()).filter(Boolean)
       : defaultKeywords,
     canonicalUrl: (incoming.canonicalUrl || '').trim() || `${siteUrl}/product/${slug}`,
-    ogImage: (incoming.ogImage || '').trim() || (Array.isArray(body.images) ? body.images[0] || '' : '') || `${siteUrl}/og-business-story-bd.png`,
-    imageAlt: (incoming.imageAlt || '').trim() || `${body.name} Price in Bangladesh - Business Story BD`,
-    robots: (incoming.robots || '').trim() || 'index, follow',
+    ogImage: incomingImage && incomingImage !== defaultImage ? incomingImage : productImage || defaultImage,
+    imageAlt: (incoming.imageAlt || '').trim() || `${body.name} ${categoryLabel} product image - Business Story BD`,
+    robots: (incoming.robots || '').trim() || 'index, follow, max-image-preview:large',
     gtin: (incoming.gtin || '').trim(),
     mpn: (incoming.mpn || '').trim() || sku,
   };

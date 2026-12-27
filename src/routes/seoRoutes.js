@@ -18,45 +18,114 @@ const escapeXml = (str = '') =>
 const getSiteUrl = () =>
   (process.env.SITE_URL || process.env.CLIENT_URL || 'https://businessstorybd.com').replace(/\/+$/, '');
 
+function getProductCanonicalUrl(product, siteUrl) {
+  const fallback = `${siteUrl}/product/${product.slug}`;
+  const canonical = product.seo?.canonicalUrl;
+  if (!canonical) return fallback;
+
+  try {
+    const candidate = new URL(canonical);
+    if (candidate.protocol === 'https:' && candidate.origin === new URL(siteUrl).origin) {
+      return candidate.href;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+function getProductImage(product, siteUrl) {
+  const defaultImage = `${siteUrl}/og-business-story-bd.png`;
+  const configuredImage = product.seo?.ogImage;
+  const productImages = (product.images || []).filter((image) => /^https?:\/\//i.test(image));
+  if (
+    configuredImage
+    && configuredImage !== defaultImage
+    && /^https?:\/\//i.test(configuredImage)
+  ) {
+    return configuredImage;
+  }
+  return productImages[0] || (configuredImage && /^https?:\/\//i.test(configuredImage) ? configuredImage : defaultImage);
+}
+
+function getProductSitemapImage(product, siteUrl) {
+  const defaultImage = `${siteUrl}/og-business-story-bd.png`;
+  const configuredImage = product.seo?.ogImage;
+  const productImages = (product.images || []).filter((image) => /^https?:\/\//i.test(image));
+  if (
+    configuredImage
+    && configuredImage !== defaultImage
+    && /^https?:\/\//i.test(configuredImage)
+  ) {
+    return configuredImage;
+  }
+  return productImages[0] || '';
+}
+
 function buildProductJsonLd(product, siteUrl) {
   const availability =
     product.status === 'In Stock'
       ? 'https://schema.org/InStock'
-      : product.status === 'Pre-Order'
+      : product.status === 'Pre-Order' || product.status === 'Up Coming'
       ? 'https://schema.org/PreOrder'
       : 'https://schema.org/OutOfStock';
 
-  const productUrl = product.seo?.canonicalUrl || `${siteUrl}/product/${product.slug}`;
-  const images = (product.images || []).filter(Boolean);
-  const ogImg = product.seo?.ogImage || images[0] || `${siteUrl}/og-business-story-bd.png`;
+  const productUrl = getProductCanonicalUrl(product, siteUrl);
+  const images = (product.images || []).filter((image) => /^https?:\/\//i.test(image));
+  const ogImg = getProductImage(product, siteUrl);
+  const description =
+    String(product.description || '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() ||
+    product.seo?.metaDescription ||
+    (product.keyFeatures || []).join('. ');
+  const specificationProperties = (product.specifications || [])
+    .flatMap((group) =>
+      (group.items || [])
+        .filter((item) => item.label?.trim() && item.value?.trim())
+        .map((item) => ({
+          '@type': 'PropertyValue',
+          name: group.group?.trim() ? `${group.group.trim()} - ${item.label.trim()}` : item.label.trim(),
+          value: item.value.trim(),
+        }))
+    );
+  const featureProperties = (product.keyFeatures || [])
+    .filter((feature) => feature?.trim())
+    .map((feature) => ({ '@type': 'PropertyValue', name: 'Feature', value: feature.trim() }));
+  const additionalProperties = [...specificationProperties, ...featureProperties].slice(0, 30);
+  const gtin = String(product.seo?.gtin || '').replace(/\D/g, '');
+  const gtinProperty = { 8: 'gtin8', 12: 'gtin12', 13: 'gtin13', 14: 'gtin14' }[gtin.length];
 
   const schema = {
     '@context': 'https://schema.org',
     '@type': 'Product',
+    '@id': `${productUrl}#product`,
     name: product.name,
     url: productUrl,
+    mainEntityOfPage: { '@type': 'WebPage', '@id': productUrl },
     sku: product.sku,
     mpn: product.seo?.mpn || product.sku,
-    ...(product.seo?.gtin ? { gtin: product.seo.gtin } : {}),
-    description:
-      product.seo?.metaDescription ||
-      product.description ||
-      (product.keyFeatures || []).join('. '),
+    ...(gtinProperty ? { [gtinProperty]: gtin } : {}),
+    description,
     image: images.length > 0 ? images : [ogImg],
     brand: {
       '@type': 'Brand',
       name: product.brand,
     },
     category: [product.category, product.subCategory].filter(Boolean).join(' > '),
+    ...(additionalProperties.length > 0 ? { additionalProperty: additionalProperties } : {}),
     offers: {
       '@type': 'Offer',
+      '@id': `${productUrl}#offer`,
       url: productUrl,
       priceCurrency: 'BDT',
-      price: Number(product.price) || 0,
+      price: Number(product.price),
       itemCondition: 'https://schema.org/NewCondition',
       availability,
       seller: {
         '@type': 'Organization',
+        '@id': `${siteUrl}/#organization`,
         name: 'Business Story BD',
         url: siteUrl,
       },
@@ -71,6 +140,15 @@ function buildProductJsonLd(product, siteUrl) {
       bestRating: 5,
       worstRating: 1,
     };
+  }
+
+  if (Array.isArray(product.reviews) && product.reviews.length > 0) {
+    schema.review = product.reviews.slice(0, 5).map((review) => ({
+      '@type': 'Review',
+      author: { '@type': 'Person', name: review.userName },
+      reviewRating: { '@type': 'Rating', ratingValue: review.rating, bestRating: 5, worstRating: 1 },
+      reviewBody: review.comment,
+    }));
   }
 
   const breadcrumbItems = [
@@ -163,7 +241,7 @@ router.get('/sitemap.xml', async (req, res) => {
       ),
       ...products.map((prod) => {
         const lastmod = new Date(prod.updatedAt || Date.now()).toISOString().split('T')[0];
-        const firstImg = prod.seo?.ogImage || prod.images?.[0];
+        const firstImg = getProductSitemapImage(prod, siteUrl);
         const imgTag = firstImg
           ? `\n    <image:image>
       <image:loc>${escapeXml(firstImg)}</image:loc>
@@ -171,7 +249,7 @@ router.get('/sitemap.xml', async (req, res) => {
     </image:image>`
           : '';
         return `  <url>
-    <loc>${escapeXml(`${siteUrl}/product/${prod.slug}`)}</loc>
+    <loc>${escapeXml(getProductCanonicalUrl(prod, siteUrl))}</loc>
     <lastmod>${lastmod}</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>${imgTag}
@@ -233,8 +311,8 @@ router.get('/api/seo/product/:slug', async (req, res) => {
     const description =
       product.seo?.metaDescription ||
       `Buy ${product.name} at ৳${Number(product.price).toLocaleString('en-IN')} in Bangladesh with ${product.warranty} from Business Story BD.`;
-    const canonical = product.seo?.canonicalUrl || `${siteUrl}/product/${product.slug}`;
-    const image = product.seo?.ogImage || product.images?.[0] || `${siteUrl}/og-business-story-bd.png`;
+    const canonical = getProductCanonicalUrl(product, siteUrl);
+    const image = getProductImage(product, siteUrl);
 
     res.json({
       title,
@@ -243,7 +321,7 @@ router.get('/api/seo/product/:slug', async (req, res) => {
       canonical,
       image,
       imageAlt: product.seo?.imageAlt || `${product.name} - Business Story BD`,
-      robots: product.seo?.robots || 'index, follow',
+      robots: product.seo?.robots || 'index, follow, max-image-preview:large',
       jsonLd: buildProductJsonLd(product, siteUrl),
     });
   } catch (err) {
@@ -264,10 +342,18 @@ router.get('/api/seo/share/:slug', async (req, res) => {
         `Buy ${product.name} at ৳${Number(product.price).toLocaleString('en-IN')} in Bangladesh from Business Story BD.`
     );
     const keywords = escapeXml((product.seo?.metaKeywords || []).join(', '));
-    const canonical = escapeXml(product.seo?.canonicalUrl || `${siteUrl}/product/${product.slug}`);
-    const image = escapeXml(product.seo?.ogImage || product.images?.[0] || `${siteUrl}/og-business-story-bd.png`);
-    const robots = escapeXml(product.seo?.robots || 'index, follow');
-    const jsonLd = JSON.stringify(buildProductJsonLd(product, siteUrl));
+    const canonical = escapeXml(getProductCanonicalUrl(product, siteUrl));
+    const productImage = getProductImage(product, siteUrl);
+    const image = escapeXml(productImage);
+    const imageAlt = escapeXml(product.seo?.imageAlt || `${product.name} product image - Business Story BD`);
+    const robots = escapeXml(product.seo?.robots || 'index, follow, max-image-preview:large');
+    const socialAvailability =
+      product.status === 'In Stock'
+        ? 'instock'
+        : product.status === 'Pre-Order' || product.status === 'Up Coming'
+          ? 'preorder'
+          : 'oos';
+    const jsonLd = JSON.stringify(buildProductJsonLd(product, siteUrl)).replace(/</g, '\\u003c');
 
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html>
@@ -285,12 +371,17 @@ router.get('/api/seo/share/:slug', async (req, res) => {
   <meta property="og:description" content="${desc}" />
   <meta property="og:url" content="${canonical}" />
   <meta property="og:image" content="${image}" />
+  <meta property="og:image:alt" content="${imageAlt}" />
+  ${productImage.startsWith('https://') ? `<meta property="og:image:secure_url" content="${image}" />` : ''}
   <meta property="product:price:amount" content="${Number(product.price) || 0}" />
   <meta property="product:price:currency" content="BDT" />
+  <meta property="product:availability" content="${socialAvailability}" />
+  <meta property="product:retailer_item_id" content="${escapeXml(product.sku)}" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${title}" />
   <meta name="twitter:description" content="${desc}" />
   <meta name="twitter:image" content="${image}" />
+  <meta name="twitter:image:alt" content="${imageAlt}" />
   <script type="application/ld+json">${jsonLd}</script>
   <meta http-equiv="refresh" content="0;url=${canonical}" />
 </head>
@@ -440,7 +531,7 @@ router.get('/api/seo/category-share/:category', async (req, res) => {
     const keywords = escapeXml(payload.keywords.join(', '));
     const canonical = escapeXml(payload.canonical);
     const image = escapeXml(payload.image);
-    const jsonLd = JSON.stringify(payload.jsonLd);
+    const jsonLd = JSON.stringify(payload.jsonLd).replace(/</g, '\\u003c');
 
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html>
@@ -450,7 +541,7 @@ router.get('/api/seo/category-share/:category', async (req, res) => {
   <title>${title}</title>
   <meta name="description" content="${desc}" />
   <meta name="keywords" content="${keywords}" />
-  <meta name="robots" content="index, follow" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
   <link rel="canonical" href="${canonical}" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Business Story BD" />
