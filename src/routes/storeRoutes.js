@@ -171,14 +171,22 @@ router.get('/categories', async (req, res) => {
       .select('name slug subCategories')
       .sort({ name: 1 })
       .lean();
+    const categoriesByName = new Map(
+      customCategories.map((category) => [category.name.toLowerCase(), category])
+    );
+    const builtInNames = new Set(CATEGORY_TREE.map((category) => category.name.toLowerCase()));
     res.json({
       categories: [
-        ...CATEGORY_TREE,
-        ...customCategories.map(({ name, slug, subCategories }) => ({
-          name,
-          slug,
-          subCategories,
-        })),
+        ...CATEGORY_TREE.map((category) => {
+          const override = categoriesByName.get(category.name.toLowerCase());
+          return override ? { ...category, subCategories: override.subCategories } : category;
+        }),
+        ...customCategories.filter((category) => !builtInNames.has(category.name.toLowerCase()))
+          .map(({ name, slug, subCategories }) => ({
+            name,
+            slug,
+            subCategories,
+          })),
       ],
     });
   } catch (err) {

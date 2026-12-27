@@ -433,6 +433,41 @@ router.post('/categories', async (req, res) => {
   }
 });
 
+router.put('/categories/by-name', async (req, res) => {
+  try {
+    const name = String(req.body.name || '').trim();
+    if (!name) return res.status(400).json({ message: 'A valid category name is required' });
+    if (!Array.isArray(req.body.subCategories)) {
+      return res.status(400).json({ message: 'Subcategories must be a list' });
+    }
+
+    const subCategories = [...new Set(
+      req.body.subCategories
+        .map((value) => String(value).trim())
+        .filter(Boolean)
+    )];
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let category = await Category.findOne({ name: new RegExp(`^${escapedName}$`, 'i') });
+
+    if (category) {
+      category.subCategories = subCategories;
+      await category.save();
+    } else {
+      const builtIn = CATEGORY_TREE.find((item) => item.name.toLowerCase() === name.toLowerCase());
+      if (!builtIn) return res.status(404).json({ message: 'Category not found' });
+      category = await Category.create({
+        name: builtIn.name,
+        slug: slugify(builtIn.name),
+        subCategories,
+      });
+    }
+
+    res.json({ category });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to update category subcategories', error: err.message });
+  }
+});
+
 router.put('/categories/:id', async (req, res) => {
   try {
     const updates = {};
