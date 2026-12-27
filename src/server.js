@@ -16,6 +16,7 @@ import storeRoutes from './routes/storeRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import seoRoutes from './routes/seoRoutes.js';
 import chatRoutes from './routes/chatRoutes.js';
+import imageRoutes from './routes/imageRoutes.js';
 
 dotenv.config();
 
@@ -131,6 +132,7 @@ app.use('/api/pc-builds', pcBuildRoutes);
 app.use('/api/store', storeRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/images', imageRoutes);
 app.use('/', seoRoutes);
 
 app.use((req, res) => {
