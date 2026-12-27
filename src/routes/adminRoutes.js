@@ -435,9 +435,24 @@ router.post('/categories', async (req, res) => {
 
 router.put('/categories/:id', async (req, res) => {
   try {
+    const updates = {};
+    if (Object.prototype.hasOwnProperty.call(req.body, 'active')) {
+      updates.active = Boolean(req.body.active);
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'subCategories')) {
+      if (!Array.isArray(req.body.subCategories)) {
+        return res.status(400).json({ message: 'Subcategories must be a list' });
+      }
+      updates.subCategories = [...new Set(
+        req.body.subCategories
+          .map((value) => String(value).trim())
+          .filter(Boolean)
+      )];
+    }
+
     const category = await Category.findByIdAndUpdate(
       req.params.id,
-      { active: Boolean(req.body.active) },
+      updates,
       { new: true, runValidators: true }
     );
     if (!category) return res.status(404).json({ message: 'Category not found' });
