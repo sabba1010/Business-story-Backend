@@ -1,6 +1,6 @@
 import express from 'express';
 import Branch from '../models/Branch.js';
-import Coupon from '../models/Coupon.js';
+import Coupon, { isCouponExpired } from '../models/Coupon.js';
 import Announcement from '../models/Announcement.js';
 import Category from '../models/Category.js';
 
@@ -129,7 +129,7 @@ router.get('/offers', async (req, res) => {
   try {
     const coupons = await Coupon.find({ active: true }).sort({ createdAt: 1 }).lean();
     res.json({
-      offers: coupons.map((c) => ({
+      offers: coupons.filter((coupon) => !isCouponExpired(coupon.validUntil)).map((c) => ({
         id: c._id,
         title: c.title,
         subtitle: c.subtitle,

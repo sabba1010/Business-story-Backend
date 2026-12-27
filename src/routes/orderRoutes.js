@@ -1,16 +1,23 @@
 import express from 'express';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
-import Coupon from '../models/Coupon.js';
+import Coupon, { isCouponExpired } from '../models/Coupon.js';
 import { protect, optionalAuth, adminOnly } from '../middleware/auth.js';
 
 const router = express.Router();
 
 async function calculateCoupon(code, subtotal, deliveryFee) {
   if (!code) return { valid: false, discount: 0, freeShipping: false, message: 'No coupon provided' };
+  if (!Number.isFinite(subtotal) || subtotal < 0 || !Number.isFinite(deliveryFee) || deliveryFee < 0) {
+    return { valid: false, discount: 0, freeShipping: false, message: 'Invalid order amount' };
+  }
+
   const coupon = await Coupon.findOne({ code: code.trim().toUpperCase() });
   if (!coupon || !coupon.active) {
     return { valid: false, discount: 0, freeShipping: false, message: 'Invalid or inactive coupon code' };
+  }
+  if (isCouponExpired(coupon.validUntil)) {
+    return { valid: false, discount: 0, freeShipping: false, message: 'This coupon has expired' };
   }
   if (coupon.usageLimit > 0 && coupon.usageCount >= coupon.usageLimit) {
     return { valid: false, discount: 0, freeShipping: false, message: 'This coupon has reached its usage limit' };
@@ -32,10 +39,11 @@ async function calculateCoupon(code, subtotal, deliveryFee) {
       message: `${coupon.code} applied: Free Delivery!`,
     };
   }
-  const discount =
+  const requestedDiscount =
     coupon.type === 'percent'
       ? Math.min(Math.round((subtotal * coupon.value) / 100), coupon.maxDiscount > 0 ? coupon.maxDiscount : Infinity)
       : coupon.value;
+  const discount = Math.min(subtotal, Math.max(0, requestedDiscount));
 
   return {
     valid: true,
@@ -62,6 +70,7 @@ router.post('/validate-coupon', async (req, res) => {
 
 // POST /api/orders
 router.post('/', optionalAuth, async (req, res) => {
+  let couponReservationId = null;
   try {
     const { customer, items, couponCode, paymentMethod = 'COD', transactionId = '' } = req.body;
 
@@ -114,11 +123,30 @@ router.post('/', optionalAuth, async (req, res) => {
     let appliedCode = '';
     if (couponCode) {
       const couponResult = await calculateCoupon(couponCode, subtotal, deliveryFee);
-      if (couponResult.valid) {
-        discount = couponResult.discount;
-        appliedCode = couponResult.coupon.code;
-        await Coupon.findByIdAndUpdate(couponResult.coupon._id, { $inc: { usageCount: 1 } }).catch(() => {});
+      if (!couponResult.valid) {
+        return res.status(400).json({ message: couponResult.message });
       }
+
+      const reservationFilter = { _id: couponResult.coupon._id, active: true };
+      if (couponResult.coupon.usageLimit > 0) {
+        reservationFilter.usageLimit = couponResult.coupon.usageLimit;
+        reservationFilter.usageCount = { $lt: couponResult.coupon.usageLimit };
+      } else {
+        reservationFilter.usageLimit = 0;
+      }
+
+      const reservedCoupon = await Coupon.findOneAndUpdate(
+        reservationFilter,
+        { $inc: { usageCount: 1 } },
+        { new: true }
+      );
+      if (!reservedCoupon) {
+        return res.status(409).json({ message: 'This coupon is no longer available. Please apply it again.' });
+      }
+
+      couponReservationId = reservedCoupon._id;
+      discount = couponResult.discount;
+      appliedCode = reservedCoupon.code;
     }
 
     const total = Math.max(0, subtotal + deliveryFee - discount);
@@ -154,6 +182,7 @@ router.post('/', optionalAuth, async (req, res) => {
         },
       ],
     });
+    couponReservationId = null;
 
     // Decrement stock safely and update status if 0
     for (const item of verifiedItems) {
@@ -169,6 +198,16 @@ router.post('/', optionalAuth, async (req, res) => {
 
     res.status(201).json({ order });
   } catch (err) {
+    if (couponReservationId) {
+      try {
+        await Coupon.updateOne(
+          { _id: couponReservationId, usageCount: { $gt: 0 } },
+          { $inc: { usageCount: -1 } }
+        );
+      } catch (rollbackError) {
+        console.error('Failed to release coupon usage after order creation failed:', rollbackError);
+      }
+    }
     res.status(500).json({ message: 'Failed to place order', error: err.message });
   }
 });

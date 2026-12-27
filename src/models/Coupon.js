@@ -21,5 +21,27 @@ const couponSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+const dhakaDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Dhaka',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function getDhakaDateKey(date) {
+  const parts = dhakaDateFormatter.formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export function isCouponExpired(validUntil, now = new Date()) {
+  const value = String(validUntil || '').trim();
+  if (!value || value.toLowerCase() === 'ongoing') return false;
+
+  const expiryDate = new Date(value);
+  if (Number.isNaN(expiryDate.getTime())) return true;
+  return getDhakaDateKey(expiryDate) < getDhakaDateKey(now);
+}
+
 export default mongoose.model('Coupon', couponSchema);
 
