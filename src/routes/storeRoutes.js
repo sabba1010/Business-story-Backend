@@ -1,6 +1,8 @@
 import express from 'express';
 import Branch from '../models/Branch.js';
 import Coupon from '../models/Coupon.js';
+import Announcement from '../models/Announcement.js';
+import Category from '../models/Category.js';
 
 const router = express.Router();
 
@@ -144,6 +146,44 @@ router.get('/offers', async (req, res) => {
   }
 });
 
-router.get('/categories', (req, res) => res.json({ categories: CATEGORY_TREE }));
+router.get('/announcements', async (req, res) => {
+  try {
+    const now = new Date();
+    const announcements = await Announcement.find({
+      active: true,
+      $and: [
+        { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
+        { $or: [{ endsAt: null }, { endsAt: { $gte: now } }] },
+      ],
+    })
+      .sort({ priority: -1, createdAt: -1 })
+      .lean();
+
+    res.json({ announcements });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to fetch announcements', error: err.message });
+  }
+});
+
+router.get('/categories', async (req, res) => {
+  try {
+    const customCategories = await Category.find({ active: true })
+      .select('name slug subCategories')
+      .sort({ name: 1 })
+      .lean();
+    res.json({
+      categories: [
+        ...CATEGORY_TREE,
+        ...customCategories.map(({ name, slug, subCategories }) => ({
+          name,
+          slug,
+          subCategories,
+        })),
+      ],
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to fetch categories', error: err.message });
+  }
+});
 
 export default router;

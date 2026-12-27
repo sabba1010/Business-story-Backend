@@ -1,5 +1,6 @@
 import express from 'express';
 import Product from '../models/Product.js';
+import Category from '../models/Category.js';
 import { CATEGORY_TREE } from './storeRoutes.js';
 
 const router = express.Router();
@@ -127,13 +128,14 @@ router.get('/sitemap.xml', async (req, res) => {
       { loc: '/track-order', changefreq: 'monthly', priority: '0.5' },
     ];
 
-    const categoryUrls = CATEGORY_TREE.flatMap((cat) => [
+    const customCategories = await Category.find({ active: true }).select('name subCategories').lean();
+    const categoryUrls = [...CATEGORY_TREE, ...customCategories].flatMap((cat) => [
       {
         loc: `/products?category=${encodeURIComponent(cat.name)}`,
         changefreq: 'daily',
         priority: '0.8',
       },
-      ...cat.subCategories.map((sub) => ({
+      ...(cat.subCategories || []).map((sub) => ({
         loc: `/products?category=${encodeURIComponent(cat.name)}&subCategory=${encodeURIComponent(sub)}`,
         changefreq: 'daily',
         priority: '0.7',
@@ -303,9 +305,15 @@ router.get('/api/seo/share/:slug', async (req, res) => {
 
 // Helper: build SEO metadata + JSON-LD for a category or sub-category page
 async function buildCategorySeoPayload(categoryName, subCategoryName, siteUrl) {
-  const catObj = CATEGORY_TREE.find(
+  let catObj = CATEGORY_TREE.find(
     (c) => c.name.toLowerCase() === String(categoryName || '').toLowerCase()
   );
+  if (!catObj && categoryName) {
+    catObj = await Category.findOne({
+      active: true,
+      name: new RegExp(`^${escapeRegex(categoryName)}$`, 'i'),
+    }).lean();
+  }
   const resolvedCat = catObj?.name || categoryName || '';
   const resolvedSub = subCategoryName || '';
 

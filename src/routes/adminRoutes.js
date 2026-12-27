@@ -5,9 +5,14 @@ import User from '../models/User.js';
 import PcBuild from '../models/PcBuild.js';
 import Coupon from '../models/Coupon.js';
 import Branch from '../models/Branch.js';
+import Announcement from '../models/Announcement.js';
+import Category from '../models/Category.js';
+import { CATEGORY_TREE } from './storeRoutes.js';
 import { protect, adminOnly } from '../middleware/auth.js';
 
 const router = express.Router();
+const slugify = (text = '') =>
+  String(text).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
 // All routes in /api/admin require authenticated Admin
 router.use(protect, adminOnly);
@@ -337,6 +342,127 @@ router.delete('/branches/:id', async (req, res) => {
     res.json({ message: 'Branch deleted' });
   } catch (err) {
     res.status(500).json({ message: 'Failed to delete branch', error: err.message });
+  }
+});
+
+// ==================== ANNOUNCEMENTS / NAVBAR NOTICE CRUD ====================
+router.get('/announcements', async (req, res) => {
+  try {
+    const announcements = await Announcement.find().sort({ priority: -1, createdAt: -1 });
+    res.json({ announcements });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to fetch announcements', error: err.message });
+  }
+});
+
+router.post('/announcements', async (req, res) => {
+  try {
+    const announcement = await Announcement.create({
+      text: req.body.text,
+      link: (req.body.link || '').trim(),
+      active: req.body.active !== false,
+      priority: Number(req.body.priority) || 0,
+      startsAt: req.body.startsAt || null,
+      endsAt: req.body.endsAt || null,
+    });
+    res.status(201).json({ announcement });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to create announcement', error: err.message });
+  }
+});
+
+router.put('/announcements/:id', async (req, res) => {
+  try {
+    const payload = { ...req.body };
+    if (payload.priority !== undefined) payload.priority = Number(payload.priority) || 0;
+    if (payload.link !== undefined) payload.link = String(payload.link).trim();
+    if (payload.startsAt === '') payload.startsAt = null;
+    if (payload.endsAt === '') payload.endsAt = null;
+
+    const announcement = await Announcement.findByIdAndUpdate(
+      req.params.id,
+      payload,
+      { new: true, runValidators: true }
+    );
+    if (!announcement) return res.status(404).json({ message: 'Announcement not found' });
+    res.json({ announcement });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to update announcement', error: err.message });
+  }
+});
+
+router.delete('/announcements/:id', async (req, res) => {
+  try {
+    const announcement = await Announcement.findByIdAndDelete(req.params.id);
+    if (!announcement) return res.status(404).json({ message: 'Announcement not found' });
+    res.json({ message: 'Announcement deleted' });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to delete announcement', error: err.message });
+  }
+});
+
+// ==================== PRODUCT CATEGORIES CRUD ====================
+router.get('/categories', async (req, res) => {
+  try {
+    const categories = await Category.find().sort({ createdAt: -1 });
+    res.json({ categories });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to fetch categories', error: err.message });
+  }
+});
+
+router.post('/categories', async (req, res) => {
+  try {
+    const name = String(req.body.name || '').trim();
+    if (!name) return res.status(400).json({ message: 'A valid category name is required' });
+    const slug = slugify(name) || `category-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const isBuiltIn = CATEGORY_TREE.some((category) => category.name.toLowerCase() === name.toLowerCase());
+    if (isBuiltIn) return res.status(409).json({ message: 'This category already exists' });
+    if (await Category.exists({ slug })) return res.status(409).json({ message: 'This category already exists' });
+
+    const subCategories = [...new Set(
+      (Array.isArray(req.body.subCategories) ? req.body.subCategories : [])
+        .map((value) => String(value).trim())
+        .filter(Boolean)
+    )];
+    const category = await Category.create({ name, slug, subCategories });
+    res.status(201).json({ category });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to create category', error: err.message });
+  }
+});
+
+router.put('/categories/:id', async (req, res) => {
+  try {
+    const category = await Category.findByIdAndUpdate(
+      req.params.id,
+      { active: Boolean(req.body.active) },
+      { new: true, runValidators: true }
+    );
+    if (!category) return res.status(404).json({ message: 'Category not found' });
+    res.json({ category });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to update category', error: err.message });
+  }
+});
+
+router.delete('/categories/:id', async (req, res) => {
+  try {
+    const category = await Category.findById(req.params.id);
+    if (!category) return res.status(404).json({ message: 'Category not found' });
+
+    const productCount = await Product.countDocuments({
+      category: new RegExp(`^${category.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+    });
+    if (productCount > 0) {
+      return res.status(409).json({ message: 'Cannot delete a category that contains products. Pause it instead.' });
+    }
+
+    await category.deleteOne();
+    res.json({ message: 'Category deleted' });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to delete category', error: err.message });
   }
 });
 
