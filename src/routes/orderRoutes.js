@@ -88,9 +88,15 @@ router.post('/', optionalAuth, async (req, res) => {
       if (item.product) {
         const dbProd = await Product.findById(item.product).catch(() => null);
         if (dbProd) {
-          if (dbProd.stock > 0 && qty > dbProd.stock) {
+          if (
+            dbProd.status !== 'Pre-Order' &&
+            (dbProd.status === 'Out of Stock' || qty > dbProd.stock)
+          ) {
             return res.status(400).json({
-              message: `Only ${dbProd.stock} unit(s) available for "${dbProd.name}".`,
+              message:
+                dbProd.status === 'Out of Stock' || dbProd.stock <= 0
+                  ? `"${dbProd.name}" is currently out of stock.`
+                  : `Only ${dbProd.stock} unit(s) available for "${dbProd.name}".`,
             });
           }
           verifiedItems.push({
@@ -163,7 +169,7 @@ router.post('/', optionalAuth, async (req, res) => {
       deliveryFee,
       total,
       paymentMethod,
-      paymentStatus: paymentMethod !== 'COD' && transactionId ? 'Paid' : 'Pending',
+      paymentStatus: 'Pending',
       transactionId,
       status: 'Confirmed',
       timeline: [
@@ -177,7 +183,7 @@ router.post('/', optionalAuth, async (req, res) => {
           note:
             paymentMethod === 'COD'
               ? 'Order confirmed for Cash on Delivery. Preparing dispatch.'
-              : `Order confirmed via ${paymentMethod}${transactionId ? ` (TrxID: ${transactionId})` : ''}.`,
+              : `Order received via ${paymentMethod}${transactionId ? ` (TrxID: ${transactionId})` : ''}. Payment is pending verification.`,
           timestamp: new Date(),
         },
       ],
